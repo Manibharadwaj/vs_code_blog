@@ -1,0 +1,101 @@
+{
+  "name": "daily-dev-vscode",
+  "displayName": "Daily.dev VS Code",
+  "description": "Curated developer content inside VS Code",
+  "version": "0.0.1",
+  "publisher": "your-publisher-id",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "dailyDevSidebar",
+          "title": "Daily.dev",
+          "icon": "assets/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "dailyDevSidebar": [
+        {
+          "id": "dailyDev.blogList",
+          "name": "Today's Blogs",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "dailyDev.openPanel",
+        "title": "Daily.dev: Open Panel"
+      },
+      {
+        "command": "dailyDev.refresh",
+        "title": "Daily.dev: Refresh Articles"
+      },
+      {
+        "command": "dailyDev.openInBrowser",
+        "title": "Daily.dev: Open in Browser"
+      },
+      {
+        "command": "dailyDev.bookmark",
+        "title": "Daily.dev: Bookmark Article"
+      },
+      {
+        "command": "dailyDev.showBookmarks",
+        "title": "Daily.dev: Show Bookmarks"
+      }
+    ],
+
+    "menus": {
+      "view/item/context": [
+        {
+          "command": "dailyDev.openInBrowser",
+          "when": "view == dailyDev.blogList && viewItem == article",
+          "group": "inline"
+        },
+        {
+          "command": "dailyDev.bookmark",
+          "when": "view == dailyDev.blogList && viewItem == article",
+          "group": "inline"
+        }
+      ]
+    },
+    "configuration": {
+      "type": "object",
+      "title": "Daily.dev Extension",
+      "properties": {
+        "dailyDev.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Your NewsData.io API key for fetching news articles"
+        },
+        "dailyDev.autoOpenOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open the Daily.dev panel when VS Code starts"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.85.0",
+    "@types/node": "18.x",
+    "typescript": "^5.3.0",
+    "vsce": "^2.15.0"
+  }
+}
