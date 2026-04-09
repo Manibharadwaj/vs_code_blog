@@ -95,6 +95,13 @@ export class DailyDevComprehensiveProvider implements vscode.WebviewViewProvider
           case 'viewArticle':
             this.currentArticle = message.article;
             this.currentView = 'article';
+            // Show loading state first
+            webviewView.webview.html = this.getLoadingHtml();
+            // Fetch full article content
+            const fullContent = await NewsService.fetchFullArticle(message.article.url);
+            if (this.currentArticle) {
+              this.currentArticle.fullContent = fullContent;
+            }
             this.renderView(webviewView);
             break;
           case 'backToTopics':
@@ -367,12 +374,13 @@ export class DailyDevComprehensiveProvider implements vscode.WebviewViewProvider
   private getBlogListHtml(): string {
     // Start with sample articles to show immediately
     const articlesToShow = this.articles.length > 0 ? this.articles : this.getSampleArticles();
-    const articlesHtml = articlesToShow.map(article => {
-      const contentPreview = article.content.length > 150 
-        ? article.content.substring(0, 150) + '...' 
+    const articlesDataJson = JSON.stringify(articlesToShow);
+    const articlesHtml = articlesToShow.map((article, index) => {
+      const contentPreview = article.content.length > 150
+        ? article.content.substring(0, 150) + '...'
         : article.content;
-      
-      return '<div class="card" data-id="' + article.id + '" onclick="showFullArticle(' + JSON.stringify(article) + ')">' +
+
+      return '<div class="card" data-id="' + article.id + '" onclick="viewArticle(' + index + ')">' +
         (article.imageUrl ? '<img src="' + article.imageUrl + '" class="thumb" />' : '') +
         '<h4>' + article.title + '</h4>' +
         '<p>' + contentPreview + '</p>' +
@@ -380,22 +388,6 @@ export class DailyDevComprehensiveProvider implements vscode.WebviewViewProvider
         '<span>📅 ' + new Date(article.date).toLocaleDateString() + '</span>' +
         '<span>⭐ Bookmark</span>' +
         '</div>' +
-        '</div>' +
-        '<div id="modal-' + article.id + '" class="modal" style="display: none;">' +
-        '  <div class="modal-content">' +
-        '    <span class="close" onclick="closeModal(\'' + article.id + '\')">&times;</span>' +
-        '    <div class="modal-header">' +
-        '      <h2>' + article.title + '</h2>' +
-        '      <div class="modal-date">📅 ' + new Date(article.date).toLocaleDateString() + '</div>' +
-        '    </div>' +
-        (article.imageUrl ? '    <img src="' + article.imageUrl + '" class="modal-image" />' : '') +
-        '    <div class="modal-body">' + article.content + '</div>' +
-        '    <div class="modal-actions">' +
-        '      <button onclick="openInBrowser(\'' + article.url + '\')">🔗 Read Full Article</button>' +
-        '      <button onclick="bookmarkArticle(' + JSON.stringify(article) + ')">⭐ Bookmark</button>' +
-        '      <button onclick="shareArticle(' + JSON.stringify(article) + ')">📤 Share</button>' +
-        '    </div>' +
-        '  </div>' +
         '</div>';
     }).join('');
 
@@ -629,33 +621,27 @@ export class DailyDevComprehensiveProvider implements vscode.WebviewViewProvider
         
         <script>
           const vscode = acquireVsCodeApi();
-          
+
           // State management for list vs reader view
           let currentView = 'list'; // 'list' or 'reader'
-          
+          let articlesData = ${articlesDataJson}; // Store articles data
+
           function backToTopics() {
             vscode.postMessage({ command: 'backToTopics' });
           }
-          
+
           function refreshBlogs() {
             vscode.postMessage({ command: 'refresh' });
           }
-          
-          function showFullArticle(article) {
-            // Show modal with full article details
-            const modal = document.getElementById('modal-' + article.id);
-            if (modal) {
-              modal.style.display = 'flex';
+
+          function viewArticle(index) {
+            // Send message to extension to show article in reader view
+            const article = articlesData[index];
+            if (article) {
+              vscode.postMessage({ command: 'viewArticle', article: article });
             }
           }
-          
-          function closeModal(articleId) {
-            const modal = document.getElementById('modal-' + articleId);
-            if (modal) {
-              modal.style.display = 'none';
-            }
-          }
-          
+
           function openInBrowser(url) {
             vscode.postMessage({ command: 'openInBrowser', url: url });
           }
@@ -671,41 +657,13 @@ export class DailyDevComprehensiveProvider implements vscode.WebviewViewProvider
             });
           }
           
-          // Close modal when clicking outside
-          window.onclick = function(event) {
-            if (event.target.classList.contains('modal')) {
-              event.target.style.display = 'none';
-            }
-          }
-          
-          function showArticle(article) {
-            // Switch to reader view
-            document.getElementById('listView').style.display = 'none';
-            document.getElementById('readerView').style.display = 'block';
-            
-            // Populate reader view with article data
-            document.getElementById('readerTitle').textContent = article.title;
-            document.getElementById('readerContent').innerHTML = article.content || article.description || article.content;
-            
-            // Set image if available
-            const imgElement = document.getElementById('readerImage');
-            if (article.imageUrl) {
-              imgElement.src = article.imageUrl;
-              imgElement.style.display = 'block';
-            } else {
-              imgElement.style.display = 'none';
-            }
-            
-            currentView = 'reader';
-          }
-          
           function backToList() {
             // Switch back to list view
             document.getElementById('readerView').style.display = 'none';
             document.getElementById('listView').style.display = 'block';
             currentView = 'list';
           }
-          
+
           // Notify extension that webview is ready
           window.addEventListener('load', () => {
             vscode.postMessage({ command: 'webviewReady' });
@@ -729,13 +687,16 @@ export class DailyDevComprehensiveProvider implements vscode.WebviewViewProvider
               container.innerHTML = '<div class="error">No articles available. Try changing topics or refreshing.</div>';
               return;
             }
-            
-            container.innerHTML = articles.map(article => {
-              const contentPreview = article.content.length > 150 
-                ? article.content.substring(0, 150) + '...' 
+
+            // Store articles for click handlers
+            articlesData = articles;
+
+            container.innerHTML = articles.map((article, index) => {
+              const contentPreview = article.content.length > 150
+                ? article.content.substring(0, 150) + '...'
                 : article.content;
-              
-              return '<div class="card" data-id="' + article.id + '" onclick="viewArticle(' + JSON.stringify(article) + ')">' +
+
+              return '<div class="card" data-id="' + article.id + '" onclick="viewArticle(' + index + ')">' +
                 (article.imageUrl ? '<img src="' + article.imageUrl + '" class="thumb" />' : '') +
                 '<h4>' + article.title + '</h4>' +
                 '<p>' + contentPreview + '</p>' +
@@ -769,128 +730,157 @@ export class DailyDevComprehensiveProvider implements vscode.WebviewViewProvider
               content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
         <title>Daily.dev - Article</title>
         <style>
+          * {
+            box-sizing: border-box;
+          }
+
           body {
-            padding: 15px;
+            padding: 20px;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             margin: 0;
             color: var(--vscode-foreground);
             background: var(--vscode-editor-background);
-            height: 100vh;
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
+            min-height: 100vh;
           }
-          
+
           .header {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 15px;
-            padding-bottom: 10px;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
             border-bottom: 1px solid var(--vscode-panel-border);
           }
-          
+
           h3 {
             margin: 0;
             font-size: 16px;
             font-weight: 600;
             color: var(--vscode-text-foreground);
           }
-          
+
           .controls {
             display: flex;
             gap: 8px;
           }
-          
+
           button {
             background: var(--vscode-button-background);
             color: var(--vscode-button-foreground);
             border: none;
-            padding: 6px 12px;
+            padding: 8px 16px;
             border-radius: 4px;
-            font-size: 12px;
+            font-size: 13px;
             cursor: pointer;
             transition: background 0.2s;
           }
-          
+
           button:hover {
             background: var(--vscode-button-hoverBackground);
           }
-          
+
+          button.primary {
+            background: var(--vscode-button-background);
+            font-weight: 500;
+          }
+
+          button.secondary {
+            background: var(--vscode-button-secondaryBackground);
+            color: var(--vscode-button-secondaryForeground);
+          }
+
           .article-content {
-            flex: 1;
-            overflow-y: auto;
-            padding-right: 5px;
+            max-width: 100%;
           }
-          
-          .article-title {
-            font-size: 18px;
-            font-weight: 700;
-            margin-bottom: 10px;
-            color: var(--vscode-text-foreground);
-            line-height: 1.3;
-          }
-          
-          .article-meta {
-            font-size: 12px;
-            color: var(--vscode-descriptionForeground);
+
+          .article-image {
+            width: 100%;
+            max-height: 250px;
+            object-fit: cover;
+            border-radius: 8px;
             margin-bottom: 20px;
-            display: flex;
-            gap: 15px;
           }
-          
-          .article-body {
-            font-size: 14px;
-            line-height: 1.6;
+
+          .article-title {
+            font-size: 22px;
+            font-weight: 700;
+            margin-bottom: 15px;
             color: var(--vscode-text-foreground);
+            line-height: 1.4;
           }
-          
+
+          .article-meta {
+            font-size: 13px;
+            color: var(--vscode-descriptionForeground);
+            margin-bottom: 25px;
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+          }
+
+          .article-meta span {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+          }
+
+          .article-body {
+            font-size: 15px;
+            line-height: 1.8;
+            color: var(--vscode-text-foreground);
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            margin-bottom: 30px;
+          }
+
           .article-actions {
-            margin-top: 20px;
-            padding-top: 15px;
+            margin-top: 25px;
+            padding-top: 20px;
             border-top: 1px solid var(--vscode-panel-border);
             display: flex;
-            gap: 10px;
+            gap: 12px;
+            flex-wrap: wrap;
           }
-          
-          .scrollbar {
-            width: 6px;
-            background: var(--vscode-scrollbarSlider-background);
-            border-radius: 3px;
+
+          .back-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 20px;
+            padding: 8px 12px;
+            background: var(--vscode-button-secondaryBackground);
+            color: var(--vscode-button-secondaryForeground);
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            transition: background 0.2s;
           }
-          
-          .scrollbar::-webkit-scrollbar {
-            width: 6px;
-          }
-          
-          .scrollbar::-webkit-scrollbar-thumb {
-            background: var(--vscode-scrollbarSlider-background);
-            border-radius: 3px;
+
+          .back-btn:hover {
+            background: var(--vscode-button-secondaryHoverBackground);
           }
         </style>
       </head>
-      <body class="scrollbar">
-        <div class="header">
-          <h3>📖 Article</h3>
-          <div class="controls">
-            <button onclick="backToBlogs()">Back to Blogs</button>
-            <button onclick="bookmarkArticle()">Bookmark</button>
-          </div>
-        </div>
-        
+      <body>
+        <button class="back-btn" onclick="backToBlogs()">← Back to Articles</button>
+
         <div class="article-content">
-          <h2 class="article-title">${article.title}</h2>
+          ${article.imageUrl ? `<img src="${article.imageUrl}" class="article-image" alt="${article.title}">` : ''}
+
+          <h1 class="article-title">${article.title}</h1>
+
           <div class="article-meta">
             <span>📰 Tech News</span>
             <span>📅 ${new Date(article.date).toLocaleDateString()}</span>
           </div>
-          <div class="article-body">
-            ${article.content}
-          </div>
-          
+
+          <div class="article-body">${article.fullContent || article.content}</div>
+
           <div class="article-actions">
-            <button onclick="openInBrowser('${article.url}')">Read Full Article</button>
-            <button onclick="shareArticle()">Share</button>
+            <button class="primary" onclick="openInBrowser('${article.url}')">🔗 Read Full Article</button>
+            <button class="secondary" onclick="bookmarkArticle()">⭐ Bookmark</button>
+            <button class="secondary" onclick="shareArticle()">📤 Share</button>
           </div>
         </div>
         
@@ -922,6 +912,54 @@ export class DailyDevComprehensiveProvider implements vscode.WebviewViewProvider
             vscode.postMessage({ command: 'webviewReady' });
           });
         </script>
+      </body>
+      </html>
+    `;
+  }
+
+  private getLoadingHtml(): string {
+    return `
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta http-equiv="Content-Security-Policy"
+              content="default-src 'none'; style-src 'unsafe-inline';">
+        <title>Loading...</title>
+        <style>
+          body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: var(--vscode-editor-background);
+            color: var(--vscode-foreground);
+          }
+          .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid var(--vscode-panel-border);
+            border-top-color: var(--vscode-button-background);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+          }
+          @keyframes spin {
+            to { transform: rotate(360deg); }
+          }
+          .loading-text {
+            margin-top: 16px;
+            font-size: 14px;
+            color: var(--vscode-descriptionForeground);
+          }
+        </style>
+      </head>
+      <body>
+        <div class="spinner"></div>
+        <div class="loading-text">Loading article...</div>
       </body>
       </html>
     `;

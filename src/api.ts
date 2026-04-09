@@ -1,4 +1,9 @@
 import * as vscode from 'vscode';
+import * as dotenv from 'dotenv';
+import * as path from 'path';
+
+// Load .env file from extension directory
+dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
 export interface NewsArticle {
   id: string;
@@ -7,6 +12,7 @@ export interface NewsArticle {
   date: string;
   imageUrl: string;
   url: string;
+  fullContent?: string;
 }
 
 interface NewsApiResponse {
@@ -27,22 +33,100 @@ export class NewsService {
     // First try VS Code settings (primary method)
     const config = vscode.workspace.getConfiguration('dailyDev');
     const apiKey = config.get<string>('apiKey');
-    
+
     if (apiKey && apiKey.trim() !== '') {
       console.log('🔑 Using API key from VS Code settings');
       return apiKey.trim();
     }
-    
+
     // Fallback to environment variable
     const envApiKey = process.env.DAILY_DEV_API_KEY;
     if (envApiKey && envApiKey.trim() !== '') {
       console.log('🔑 Using API key from environment variable');
       return envApiKey.trim();
     }
-    
+
     // If no key found, use sample data
     console.log('⚠️ No API key found, using sample data');
     return ''; // Return empty string instead of throwing error
+  }
+
+  static async fetchFullArticle(url: string): Promise<string> {
+    try {
+      console.log('📄 Fetching full article from:', url);
+
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        }
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const html = await response.text();
+
+      // Extract main content from HTML
+      return this.extractContent(html, url);
+    } catch (error) {
+      console.error('❌ Error fetching full article:', error);
+      return '';
+    }
+  }
+
+  private static extractContent(html: string, url: string): string {
+    // Simple content extraction - look for common article patterns
+    const patterns = [
+      /<article[^>]*>([\s\S]*?)<\/article>/gi,
+      /<div[^>]*class="[^"]*content[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+      /<div[^>]*class="[^"]*article[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+      /<div[^>]*class="[^"]*post[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+      /<main[^>]*>([\s\S]*?)<\/main>/gi
+    ];
+
+    let content = '';
+
+    for (const pattern of patterns) {
+      const matches = html.match(pattern);
+      if (matches && matches.length > 0) {
+        content = matches[0];
+        break;
+      }
+    }
+
+    if (!content) {
+      // Fallback: get all paragraph content
+      const paragraphs = html.match(/<p[^>]*>([\s\S]*?)<\/p>/gi);
+      if (paragraphs) {
+        content = paragraphs.slice(0, 20).join('\n');
+      }
+    }
+
+    // Clean up HTML tags and decode entities
+    content = content
+      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+      .replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, '')
+      .replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, '')
+      .replace(/<header[^>]*>[\s\S]*?<\/header>/gi, '')
+      .replace(/<aside[^>]*>[\s\S]*?<\/aside>/gi, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Limit content length
+    if (content.length > 5000) {
+      content = content.substring(0, 5000) + '...';
+    }
+
+    return content;
   }
 
   static async fetchTechNews(): Promise<NewsArticle[]> {
